@@ -1,4 +1,4 @@
-const CACHE = "cvicka-v0.22.1";
+const CACHE = "cvicka-v0.23.0";
 const ASSETS = ["./", "./index.html", "./manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {

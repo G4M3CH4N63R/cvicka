@@ -722,6 +722,18 @@ panelem počká. Známka všem má panel nad seznamem. Po zavření klávesnice 
 **v0.22.1:** `konec` už při chybě jednoho zápisu nevolá `preventDefault`, takže se při chybě vrátí
 celá transakce a hromadný zápis se nikdy neuloží jen napůl (upozornění z kontroly 0.22.0).
 
+**v0.23.0:** import výkonů z CSV (Nastavení → Import výkonů), třeba výsledky testování zdatnosti.
+Formát UTF-8, středník, hlavička `trida;zak;disciplina;hodnota;jednotka`, desetinná tečka i čárka.
+Soubor se čte jen v prohlížeči, jména slouží jen k párování a nikam neodcházejí. Párování: třída
+přes `rkTrida` (3.A i III. A), žák podle jména bez diakritiky, velikosti písmen a pořadí slov
+(`jmenoKlic`), případně s druhým jménem navíc. Kdo se nespáruje nebo je ve třídě dvakrát, ukáže se
+a neuloží. Náhled ukáže počty po disciplínách a třídách, nespárované, vadné řádky a u každé
+disciplíny pole Datum měření (výchozí dnešek). Výkon se přiřadí k hodině skupiny v ten den,
+jinak je bez hodiny. Uloží se jako z Měření (`pozn`, typ `vykon`), celý import v jedné transakci
+(`dbPutMany`). Žák + disciplína + datum je jeden výkon: shodná hodnota se přeskočí, jiná přepíše,
+takže opakovaný import nic nezdvojí. Pak synchronizace a Rekordník (`rkOdesli`), souhrn ukáže
+uloženo, přepsáno, přeskočeno, nespárováno a případný školní rekord (nejlepší v kategorii).
+
 ## Co přijde dál
 
 F3 je hotová.

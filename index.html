@@ -290,6 +290,11 @@ textarea { line-height: 1.45; }
 .warn-card { border-color: var(--warn); }
 .warn-card .card-h h3 { color: var(--warn); }
 .hint { font-size: 12.5px; color: var(--ink-3); margin-top: 8px; }
+.vi-blok { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+.vi-blok h4 { margin: 0 0 4px; font-size: 14.5px; }
+.vi-blok .kv { font-size: 13.5px; padding: 4px 0; }
+.vi-blok ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: var(--ink-2); }
+.vi-blok li { margin: 2px 0; }
 .err { color: var(--crit); font-size: 13.5px; margin-top: 8px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
@@ -758,6 +763,14 @@ textarea:focus-visible, input:focus-visible, select:focus-visible { outline: 3px
       </div>
     </div>
     <div class="card">
+      <div class="card-h"><h3>Import výkonů</h3></div>
+      <div class="card-b">
+        <div class="field"><label for="fVykony">Výkony z CSV (trida;zak;disciplina;hodnota;jednotka)</label><input type="file" id="fVykony" accept=".csv,text/csv"></div>
+        <div class="hint">Soubor se zpracuje jen v tomhle zařízení. Jména slouží jen ke spárování se žáky a nikam se neposílají. Před uložením uvidíš náhled a nastavíš datum měření.</div>
+        <div id="viNahled"></div>
+      </div>
+    </div>
+    <div class="card">
       <div class="card-h"><h3>Školní rok</h3><span class="eyebrow" id="rokLine"></span></div>
       <div class="card-b">
         <div class="field"><label for="fOd">První den</label><input type="date" id="fOd"></div>
@@ -932,7 +945,7 @@ textarea:focus-visible, input:focus-visible, select:focus-visible { outline: 3px
 
 <script>
 "use strict";
-const APP = { ver: "0.22.1", db: null, sync: null, klic: null };
+const APP = { ver: "0.23.0", db: null, sync: null, klic: null };
 const DNY = ["Ne", "Po", "Út", "St", "Čt", "Pá", "So"];
 const HODINY_CAS = { 0: "07:15", 1: "08:15", 2: "09:05", 3: "09:55", 4: "11:10", 5: "12:05", 6: "13:00", 7: "13:55", 8: "14:50", 9: "15:45" };
 const STAVY = ["ok", "X", "N", "U"];
@@ -4004,6 +4017,195 @@ async function obnovZnacku(zakId) {
   b.setAttribute("aria-label", "zápisy u žáka: " + n);
 }
 
+/* ---------- import vykonu z CSV ---------- */
+// Soubor se cte jen tady v prohlizeci. Jmena z nej slouzi jen k parovani se zaky v zarizeni
+// a nikam se neposilaji: ulozi se stejny zaznam jako z Mereni (zakId, disciplina, hodnota, datum).
+// Opakovany import nic nezdvoji: zak + disciplina + datum je jeden vykon, shodna hodnota se
+// preskoci, jina prepise.
+const VI = { data: null };
+const tvar = (n, a, b, c) => n + " " + (n === 1 ? a : n > 1 && n < 5 ? b : c);
+const jmenoKlic = (s) => bezDiak(s).replace(/[^a-z0-9]+/g, " ").split(" ").filter(Boolean).sort().join(" ");
+
+function rozeberVykony(text) {
+  const rows = parseCSV(text);
+  const poTride = new Map();
+  S.cache.zakById.forEach((z) => {
+    if (z.neaktivni) return;
+    const t = rkTrida(z.trida);
+    if (!t) return;
+    if (!poTride.has(t)) poTride.set(t, []);
+    poTride.get(t).push({ z, k: jmenoKlic(z.prijmeni + " " + z.jmeno) });
+  });
+  const ok = [], nesp = new Map(), spatne = [], videne = new Map();
+  let dvakrat = 0;
+  rows.forEach((r, i) => {
+    const radek = i + 2;
+    const tr = rkTrida(r.trida), jm = (r.zak || r["žák"] || "").trim();
+    const disc0 = (r.disciplina || r["disciplína"] || "").trim();
+    const znama = DISCIPLINY.find((d) => normDisc(d[0]) === normDisc(disc0));
+    const disc = znama ? znama[0] : disc0;
+    const hodnota = String(r.hodnota || "").trim().replace(",", ".");
+    const jednotka = (r.jednotka || "").trim() || (znama ? znama[1] : "");
+    if (!jm || !disc0) { spatne.push({ radek, text: "chybí žák nebo disciplína" }); return; }
+    if (cisloZ(hodnota) === null) { spatne.push({ radek, text: jm + ", " + disc + ": nečitelná hodnota „" + hodnota + "“" }); return; }
+    const kand = poTride.get(tr) || [];
+    const k = jmenoKlic(jm), slova = k.split(" ");
+    let hit = kand.filter((x) => x.k === k);
+    // Druhe jmeno navic na jedne strane: staci, kdyz kratsi jmeno (aspon dve slova) cele sedi.
+    if (!hit.length) hit = kand.filter((x) => {
+      const t = x.k.split(" "), [m, v] = t.length < slova.length ? [t, slova] : [slova, t];
+      return m.length >= 2 && m.every((w) => v.includes(w));
+    });
+    if (hit.length !== 1) {
+      const duvod = !tr ? "neznámá třída" : !kand.length ? "třída není ve Cvičce" : hit.length ? "víc žáků se stejným jménem" : "žák nenalezen";
+      const kl = (r.trida || "") + "|" + jm;
+      if (!nesp.has(kl)) nesp.set(kl, { trida: r.trida || "?", jm, duvod, radku: 0 });
+      nesp.get(kl).radku++;
+      return;
+    }
+    const z = hit[0].z;
+    const v = { z, trida: tr, disc, hodnota, jednotka, znama: !!znama };
+    const klic = z.id + "|" + normDisc(disc);
+    // stejny zak a disciplina v souboru dvakrat: plati posledni radek
+    if (videne.has(klic)) { dvakrat++; ok[videne.get(klic)] = v; return; }
+    videne.set(klic, ok.length);
+    ok.push(v);
+  });
+  return { ok, nesp: [...nesp.values()], spatne, dvakrat, celkem: rows.length };
+}
+
+function kresliNahledVykonu() {
+  const box = $("#viNahled"); box.innerHTML = "";
+  const D = VI.data;
+  if (!D) return;
+  const zaku = new Set(D.ok.map((x) => x.z.id)).size;
+  box.appendChild(el("div", "vi-blok", ""));
+  const hl = box.lastChild;
+  hl.appendChild(el("h4", "", "Náhled"));
+  hl.appendChild(el("div", "hint", "Řádků v souboru " + D.celkem + ". Spárováno " + tvar(D.ok.length, "výkon", "výkony", "výkonů") + " u " + tvar(zaku, "žáka", "žáků", "žáků") + "." +
+    (D.dvakrat ? " Dvakrát v souboru: " + D.dvakrat + " (platí poslední)." : "")));
+  const dnes = iso(new Date());
+  const disc = [...new Set(D.ok.map((x) => x.disc))];
+  disc.forEach((d) => {
+    const b = el("div", "vi-blok");
+    const vd = D.ok.filter((x) => x.disc === d);
+    b.appendChild(el("h4", "", d + " (" + (vd[0].jednotka || "?") + ")" + (vd[0].znama ? "" : " · není v seznamu disciplín")));
+    const tridy = new Map();
+    vd.forEach((x) => tridy.set(x.trida, (tridy.get(x.trida) || 0) + 1));
+    [...tridy.keys()].sort().forEach((t) => { const r = el("div", "kv"); r.append(el("span", "", t), el("b", "", String(tridy.get(t)))); b.appendChild(r); });
+    const f = el("div", "field");
+    const lab = el("label", "", "Datum měření"); const inp = el("input"); inp.type = "date"; inp.value = dnes; inp.dataset.disc = d;
+    inp.id = "viDat" + disc.indexOf(d); lab.htmlFor = inp.id;
+    f.append(lab, inp); b.appendChild(f);
+    box.appendChild(b);
+  });
+  if (D.nesp.length) {
+    const b = el("div", "vi-blok");
+    b.appendChild(el("h4", "", "Nespárovaní žáci (" + D.nesp.length + "), neuloží se"));
+    const ul = el("ul");
+    D.nesp.forEach((n) => ul.appendChild(el("li", "", n.trida + " " + n.jm + ": " + n.duvod + (n.radku > 1 ? " (" + tvar(n.radku, "řádek", "řádky", "řádků") + ")" : ""))));
+    b.appendChild(ul); box.appendChild(b);
+  }
+  if (D.spatne.length) {
+    const b = el("div", "vi-blok");
+    b.appendChild(el("h4", "", "Vadné řádky (" + D.spatne.length + "), neuloží se"));
+    const ul = el("ul");
+    D.spatne.forEach((x) => ul.appendChild(el("li", "", "řádek " + x.radek + ": " + x.text)));
+    b.appendChild(ul); box.appendChild(b);
+  }
+  const bt = el("div", "btns two");
+  const ul = el("button", "btn", "Uložit výkony"); ul.type = "button"; ul.id = "bViUloz"; ul.disabled = !D.ok.length;
+  const zr = el("button", "btn ghost", "Zrušit"); zr.type = "button";
+  ul.addEventListener("click", () => ulozVykony().catch((e) => { diag("chyba-import-vykonu", { e: String(e && e.message || e).slice(0, 90) }); toast("Uložení se nepovedlo, nic se nezměnilo"); ul.disabled = false; }));
+  zr.addEventListener("click", zrusImportVykonu);
+  bt.append(ul, zr); box.appendChild(bt);
+}
+function zrusImportVykonu() { VI.data = null; $("#viNahled").innerHTML = ""; $("#fVykony").value = ""; }
+
+async function ulozVykony() {
+  const D = VI.data;
+  if (!D || !D.ok.length) return;
+  const datum = {};
+  for (const inp of $("#viNahled").querySelectorAll("input[type=date]")) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(inp.value)) { toast("Vyplň datum měření u všech disciplín"); inp.focus(); return; }
+    datum[inp.dataset.disc] = inp.value;
+  }
+  $("#bViUloz").disabled = true;
+  const vse = (await dbAll("pozn")).filter((p) => p.typ === "vykon");
+  const exist = new Map(vse.map((p) => [p.zakId + "|" + normDisc(p.disciplina) + "|" + p.datum, p]));
+  // hodina skupiny v den mereni (prvni podle poradi), jinak vykon bez hodiny
+  const hod = new Map();
+  for (const d of new Set(Object.values(datum))) {
+    (await dbBy("hodiny", "datum", d)).sort((a, b) => a.poradi - b.poradi).forEach((h) => {
+      const k = d + "|" + h.skupinaId;
+      if (!hod.has(k)) hod.set(k, h.id);
+    });
+  }
+  const zapsat = [], ted = new Date().toISOString();
+  let novych = 0, prepsano = 0, preskoceno = 0, sHodinou = 0;
+  D.ok.forEach((x) => {
+    const dt = datum[x.disc];
+    const hodinaId = hod.get(dt + "|" + x.z.skupinaId);
+    const e = exist.get(x.z.id + "|" + normDisc(x.disc) + "|" + dt);
+    if (e && cisloZ(e.hodnota) === cisloZ(x.hodnota) && (e.jednotka || "") === x.jednotka) { preskoceno++; return; }
+    const r = e ? { ...e } : { id: uid("p"), zakId: x.z.id, typ: "vykon", vytvoreno: ted };
+    r.datum = dt; r.disciplina = x.disc; r.hodnota = x.hodnota; r.jednotka = x.jednotka;
+    if (hodinaId) { r.hodinaId = hodinaId; sHodinou++; }
+    if (e) prepsano++; else novych++;
+    zapsat.push(r);
+  });
+  // vsechno v jedne transakci: ulozi se bud cely import, nebo nic
+  if (zapsat.length) await dbPutMany("pozn", zapsat);
+  diag("import-vykonu", { n: novych, p: prepsano, s: preskoceno, x: D.nesp.length });
+  const souhrn = { novych, prepsano, preskoceno, sHodinou, nesp: D.nesp.length, nespRadku: D.nesp.reduce((a, n) => a + n.radku, 0), spatne: D.spatne.length };
+  VI.data = null; $("#fVykony").value = "";
+  kresliSouhrnVykonu(souhrn, null);
+  synchronizuj().catch(() => {});
+  await renderAktualni();
+  // Rekordnik: stejne jako po beznem zapisu, jen hned, at je videt i pripadny skolni rekord
+  if (zapsat.length && rkPripojeno()) {
+    kresliSouhrnVykonu(souhrn, { bezi: true });
+    const ids = new Set(zapsat.map((r) => r.id));
+    const r = await rkOdesli(false);
+    kresliSouhrnVykonu(souhrn, r ? { r, ids } : { chyba: RK.chyba || "Rekordník teď nejde zastihnout." });
+    if (S.tab === "nastaveni") renderRekordnik();
+  }
+}
+
+function kresliSouhrnVykonu(s, rk) {
+  const box = $("#viNahled"); box.innerHTML = "";
+  const b = el("div", "vi-blok");
+  b.appendChild(el("h4", "", "Import hotový"));
+  [["Uloženo nově", s.novych], ["Přepsáno (jiná hodnota)", s.prepsano], ["Přeskočeno (už tam bylo)", s.preskoceno],
+   ["Z toho přiřazeno k hodině", s.sHodinou], ["Nespárovaní žáci", s.nesp + (s.nespRadku ? " (" + tvar(s.nespRadku, "řádek", "řádky", "řádků") + ")" : "")], ["Vadné řádky", s.spatne]]
+    .forEach(([k, v]) => { const r = el("div", "kv"); r.append(el("span", "", k), el("b", "", String(v))); b.appendChild(r); });
+  if (rk && rk.bezi) b.appendChild(el("div", "hint", "Rekordník: posílám…"));
+  else if (rk && rk.chyba) b.appendChild(el("div", "err", "Rekordník: " + rk.chyba + " Pošle se při příští synchronizaci."));
+  else if (rk && rk.r) {
+    const P = rk.r.P, moje = (x) => rk.ids.has(x.p.id);
+    const posl = P.poslat.filter(moje), kontrola = P.kontrola.filter(moje), bezParu = P.bezParu.filter(moje);
+    b.appendChild(el("div", "hint", "Rekordník: " + (rk.r.odeslano ? "odesláno " + tvar(posl.length, "výkon", "výkony", "výkonů") + "." : posl.length ? tvar(posl.length, "výkon čeká", "výkony čekají", "výkonů čeká") + ", automatické odesílání je vypnuté (Nastavení → Rekordník)." : "nic nového k odeslání.") +
+      (kontrola.length ? " Ke kontrole " + kontrola.length + " (Nastavení → Rekordník)." : "") + (bezParu.length ? " Bez páru v Rekordníku " + bezParu.length + "." : "")));
+    // nejlepsi novy vykon v kazde kategorii, ktery bere skolni rekord
+    const nej = new Map();
+    posl.filter((x) => x.rekord).forEach((x) => {
+      const k = x.data.g + "|" + x.d + "|" + x.data.sex, t = nej.get(k);
+      if (!t || rkLepsi(x.data.v, t.data.v, x.d)) nej.set(k, x);
+    });
+    if (nej.size) {
+      const ul = el("ul");
+      nej.forEach((x) => {
+        const z = S.cache.zakById.get(x.p.zakId), rek = RK.rekordy.get(x.data.g + "|" + x.d + "|" + x.data.sex);
+        ul.appendChild(el("li", "", (z ? z.prijmeni + " " + z.jmeno + ", " : "") + x.p.disciplina + " " + x.p.hodnota + " " + (x.p.jednotka || "") +
+          (rek && typeof rek.v === "number" ? " (dosavadní rekord " + rkFmt(rek.v, RK_DISC[x.d].u) + ")" : " (zatím bez rekordu v kategorii)")));
+      });
+      b.appendChild(el("h4", "", "Školní rekord"));
+      b.appendChild(ul);
+    }
+  }
+  box.appendChild(b);
+}
+
 /* ---------- stopky v mereni ---------- */
 // Jeden beh = Start, pri kazdem dobehu Cil, pak se k casum v poradi klepou jmena a Zapsat.
 // Cas se meri pres Date.now(), aby sedel i po kratkem prepnuti appky do pozadi.
@@ -5135,6 +5337,15 @@ async function boot() {
     toast("Uloženo, " + sluzby.length + (sluzby.length === 1 ? " položka" : sluzby.length < 5 ? " položky" : " položek"));
   });
   $("#bExport").addEventListener("click", doExport);
+  $("#fVykony").addEventListener("change", async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try {
+      VI.data = rozeberVykony(await f.text());
+      if (!VI.data.celkem) { toast("Soubor je prázdný nebo nemá hlavičku"); zrusImportVykonu(); return; }
+      kresliNahledVykonu();
+    } catch (err) { toast("Soubor nejde přečíst"); zrusImportVykonu(); }
+  });
   $("#bDiagKopie").addEventListener("click", async () => {
     const t = diagText();
     try { await navigator.clipboard.writeText(t); toast("Záznam zkopírován, vlož ho Claudovi"); }
