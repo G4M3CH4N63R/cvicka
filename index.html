@@ -945,7 +945,7 @@ textarea:focus-visible, input:focus-visible, select:focus-visible { outline: 3px
 
 <script>
 "use strict";
-const APP = { ver: "0.23.0", db: null, sync: null, klic: null };
+const APP = { ver: "0.23.1", db: null, sync: null, klic: null };
 const DNY = ["Ne", "Po", "Út", "St", "Čt", "Pá", "So"];
 const HODINY_CAS = { 0: "07:15", 1: "08:15", 2: "09:05", 3: "09:55", 4: "11:10", 5: "12:05", 6: "13:00", 7: "13:55", 8: "14:50", 9: "15:45" };
 const STAVY = ["ok", "X", "N", "U"];
@@ -5399,7 +5399,24 @@ async function boot() {
       const zkusAktualizaci = () => reg.update().catch(() => {});
       zkusAktualizaci();
       document.addEventListener("visibilitychange", () => { if (!document.hidden) zkusAktualizaci(); });
-      const nabidni = () => { $("#updBar").hidden = false; };
+      // Lišta se ukáže jen tehdy, když na webu opravdu leží jiná verze, než jaká právě běží.
+      // Bez téhle kontroly na Macu (Safari, appka v Docku) lišta naskakovala pořád dokola,
+      // i když už nová verze běžela, protože nový service worker zůstával viset jako „čekající“.
+      const verzeNaWebu = () => fetch("sw.js?v=" + Date.now(), { cache: "no-store" })
+        .then((r) => r.text()).then((t) => { const m = t.match(/cvicka-v([\w.\-]+)/); return m ? m[1] : ""; })
+        .catch(() => "");
+      const pustCekajici = () => { if (reg.waiting) reg.waiting.postMessage({ typ: "skipWaiting" }); };
+      let kontrolaBezi = false;
+      const nabidni = () => {
+        if (kontrolaBezi) return;
+        kontrolaBezi = true;
+        verzeNaWebu().then((web) => {
+          kontrolaBezi = false;
+          diag("sw-nova", { bezi: APP.ver, web: web || "?", ceka: reg.waiting ? 1 : 0 });
+          if (web && web === APP.ver) { pustCekajici(); return; }
+          $("#updBar").hidden = false;
+        });
+      };
       if (reg.waiting && navigator.serviceWorker.controller) nabidni();
       reg.addEventListener("updatefound", () => {
         const novy = reg.installing;
@@ -5409,8 +5426,20 @@ async function boot() {
           if (novy.state === "installed" && navigator.serviceWorker.controller) nabidni();
         });
       });
+      $("#updBtn").addEventListener("click", () => {
+        $("#updBar").hidden = true;
+        diag("sw-nacist", { ceka: reg.waiting ? 1 : 0 });
+        ulozDiag();
+        // Čekající service worker se nejdřív přepne na aktivní, teprve pak se stránka přenačte.
+        let hotovo = false;
+        const znovu = () => { if (hotovo) return; hotovo = true; location.reload(); };
+        if (reg.waiting) {
+          navigator.serviceWorker.addEventListener("controllerchange", znovu, { once: true });
+          pustCekajici();
+          setTimeout(znovu, 3000);
+        } else znovu();
+      });
     }).catch(() => {});
-    $("#updBtn").addEventListener("click", () => { $("#updBar").hidden = true; location.reload(); });
   }
 }
 boot().catch((e) => {
