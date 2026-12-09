@@ -1,8 +1,13 @@
-const CACHE = "cvicka-v0.23.0";
+const CACHE = "cvicka-v0.23.1";
 const ASSETS = ["./", "./index.html", "./manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+});
+
+// Tlačítko Načíst v appce pošle tuhle zprávu, když nová verze zůstala čekat.
+self.addEventListener("message", (e) => {
+  if (e.data && e.data.typ === "skipWaiting") self.skipWaiting();
 });
 
 self.addEventListener("activate", (e) => {
@@ -35,7 +40,7 @@ self.addEventListener("fetch", (e) => {
 
   if (jeHTML) {
     e.respondWith(
-      fetch(req)
+      fetch(req, { cache: "no-cache" })
         .then((res) => {
           const kopie = res.clone();
           caches.open(CACHE).then((c) => c.put("./index.html", kopie)).catch(() => {});

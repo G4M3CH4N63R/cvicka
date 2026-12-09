@@ -734,6 +734,14 @@ jinak je bez hodiny. Uloží se jako z Měření (`pozn`, typ `vykon`), celý im
 takže opakovaný import nic nezdvojí. Pak synchronizace a Rekordník (`rkOdesli`), souhrn ukáže
 uloženo, přepsáno, přeskočeno, nespárováno a případný školní rekord (nejlepší v kategorii).
 
+**v0.23.1:** lišta „Je k dispozici nová verze“ se na Macu (Safari, appka v Docku) vracela pořád dokola,
+i po Načíst. Lišta se teď ukáže jen tehdy, když `sw.js` na webu nese jinou verzi, než jaká právě běží
+(`CACHE` v `sw.js` se porovná s `APP.ver`, proto musí obě čísla vždy sedět). Když se liší jen čekající
+service worker se stejnou verzí, appka ho tiše přepne a lištu neukáže. Načíst nejdřív pošle čekajícímu
+workeru `skipWaiting` (nová zpráva v `sw.js`), počká na `controllerchange` (nejdýl 3 s) a teprve pak
+přenačte. HTML si service worker bere ze sítě s `cache: "no-cache"`, aby po přenačtení nepřišla stará
+stránka z HTTP cache (Pages posílá `max-age=600`). Diagnostika zapisuje `sw-nova` a `sw-nacist`.
+
 ## Co přijde dál
 
 F3 je hotová.
